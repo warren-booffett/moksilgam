@@ -4,7 +4,7 @@
 
 const MONTH_SHEET = m => `${m}월`; // m: 1~12
 const DAY_COLS = [2, 7, 12, 17, 22, 27, 32]; // B,G,L,Q,V,AA,AF (일~토 블록의 첫 열)
-const NOTE_LABELS = ["확언", "잘한점", "아쉬운점", "반성할점"];
+const NOTE_LABELS = ["확언", "잘한점", "아쉬운점", "반성할점", "Self칭찬"]; // 2027 파일부터 반성할점 → Self칭찬 (지난 해 파일도 그대로 읽음)
 
 /* ---------- 주소 유틸 ---------- */
 export function colName(n) { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
