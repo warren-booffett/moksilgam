@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { openWorkbook, readMonth, readSummary, writeDay, saveWorkbook, derive, dayTotals, hasMonth } from "./workbook.js";
+import { openWorkbook, readMonth, readSummary, writeDay, saveWorkbook, derive, dayTotals, hasMonth, fileYear } from "./workbook.js";
 import { oneDriveConfigured, signedInAccount, signIn, signOut, reauth, oneDriveSource, localFileSource } from "./sources.js";
 import { DEFAULT_PATH } from "./config.js";
 import { bindWeekSwipe } from "./swipe.js";
@@ -131,7 +131,9 @@ function skipRoutine(iso, name) {
 }
 const hoursTask = t => ({ name: t.name, goal: toHour(t.goal), actual: toHour(t.actual) });
 const hasContent = v => v && (v.tasks.some(t => t.name) || v.gratitude.some(Boolean));
-const dirtyCount = () => Object.keys(S.drafts).length;
+// 저장 대상은 지금 연결된 파일과 같은 해의 기록만. 다른 해 기록은 지우지 않고 기기에 보관 (그 해 파일로 돌아가면 저장됨)
+const dirtyCount = () => Object.keys(S.drafts).filter(inYear).length;
+const heldDates = () => Object.keys(S.drafts).filter(iso => !inYear(iso)).sort();
 
 /* ---------- 불러오기 / 저장 ---------- */
 async function connect(source) {
@@ -150,8 +152,7 @@ async function adopt(data, version) {
   S.version = version; S.months = {}; S.summary = {};
   const yearGuess = /(20\d\d)/.exec(S.source.label)?.[1];
   // 1월 시트의 첫 날짜로 연도 확인
-  const jan = await ensureMonth(1);
-  S.year = jan[0] ? +jan[0].date.slice(0, 4) : (+yearGuess || new Date().getFullYear());
+  S.year = (await fileYear(S.wb)) ?? (+yearGuess || new Date().getFullYear());
   if (!inYear(S.date)) S.date = S.year < new Date().getFullYear() ? `${S.year}-12-31` : `${S.year}-01-01`;
   await ensureWeek(S.date);
   for (const iso of Object.keys(S.drafts)) if (inYear(iso)) await ensureMonth(monthOf(iso));
@@ -160,7 +161,6 @@ async function adopt(data, version) {
 
 async function saveAll() {
   if (!dirtyCount() || !S.source) return;
-  const pending = JSON.parse(JSON.stringify(S.drafts));
   try {
     if (S.status.kind === "login") throw Object.assign(new Error("로그인이 필요해요"), { needLogin: true }); // 이미 확인됨 → 기다리지 않고 바로
     setStatus("busy", "엑셀에 저장하는 중…");
@@ -169,6 +169,10 @@ async function saveAll() {
       // OneDrive: 항상 최신 파일을 받아서 그 위에 오늘 고친 날짜만 덮어씀 (다른 기기에서 바꾼 내용 보존)
       let wb = S.wb, version = S.version;
       if (S.source.kind === "onedrive") { const fresh = await S.source.load(); wb = await openWorkbook(JSZip, fresh.data); version = fresh.version; }
+      // 방금 받은 파일의 연도에 맞는 기록만 저장. 다른 해 날짜가 섞여 있어도 저장이 막히지 않음
+      const year = (await fileYear(wb)) ?? S.year;
+      const pending = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(S.drafts).filter(([iso]) => +iso.slice(0, 4) === year))));
+      if (!Object.keys(pending).length) throw new Error(`연결된 파일은 ${year}년이라 저장할 기록이 없어요. 설정에서 파일 경로를 확인해 주세요`);
       for (const [iso, dr] of Object.entries(pending)) {
         const day = (await readMonth(wb, monthOf(iso))).find(d => d.date === iso);
         if (!day) throw new Error(`${iso} 칸을 엑셀에서 찾지 못했어요`);
@@ -180,7 +184,8 @@ async function saveAll() {
       const bytes = await saveWorkbook(wb, "uint8array");
       try {
         const res = await S.source.save(bytes, version);
-        for (const iso of Object.keys(pending)) delete S.drafts[iso];
+        // 저장하는 사이에 더 고친 날짜는 남겨서 다음에 저장
+        for (const iso of Object.keys(pending)) if (JSON.stringify(S.drafts[iso]) === JSON.stringify(pending[iso])) delete S.drafts[iso];
         persistDrafts();
         await adopt(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), res.version);
         setStatus("ok", S.source.kind === "local" ? "수정된 엑셀 파일을 내려받았어요" : `${S.source.label} · 저장됨 ${timeNow()}`);
@@ -240,6 +245,7 @@ function render() {
         </div>
         ${S.tab === "day" ? weekHTML() : ""}
       </div>
+      ${yearNoticeHTML()}
       <main id="main">${S.tab === "day" ? dayHTML() : S.tab === "routine" ? routineHTML() : S.tab === "share" ? shareHTML() : statsHTML()}</main>
     </div>
     <div class="savebar" ${dirtyCount() ? "" : "hidden"}><button id="saveBtn">엑셀에 저장 (${dirtyCount()})</button></div>
@@ -252,6 +258,17 @@ function render() {
   if (S.tab === "share") bindShare();
   if (S.tab === "routine") bindRoutine();
   autosize();
+}
+
+/* ----- 연도 안내: 해가 바뀌었는데 지난해 파일이거나, 다른 해의 저장 안 한 기록이 남아 있을 때 ----- */
+function yearNoticeHTML() {
+  const now = new Date().getFullYear(), held = heldDates(), out = [];
+  if (S.year < now) out.push(`지금 연결된 파일은 <b>${S.year}년</b>이에요. ${now}년 기록은 ⚙ 설정에서 ${now}년 파일로 바꾼 뒤 적어주세요.`);
+  if (held.length) {
+    const list = held.slice(0, 3).map(iso => { const d = parse(iso); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; }).join(", ");
+    out.push(`저장 안 한 다른 해 기록 <b>${held.length}일</b>(${list}${held.length > 3 ? " …" : ""})을 이 기기에 보관 중이에요. ⚙ 설정에서 그 해 파일로 바꾸면 저장할 수 있어요.`);
+  }
+  return out.map(t => `<div class="year-note" role="status">${t}</div>`).join("");
 }
 
 /* ----- 시작 화면 ----- */
@@ -822,7 +839,7 @@ async function openSettings() {
     if (id === "pathSave") { store.set("path", $("#pathIn").value.trim()); close(); connect(oneDriveSource(store.get("path", DEFAULT_PATH))).catch(() => {}); }
     if (id === "reload") { if (dirtyCount()) { toast("저장 안 한 기록이 있어요. 먼저 저장해 주세요"); return; } close(); connect(S.source).catch(() => {}); }
   });
-  $("#pick2", ov).addEventListener("change", e => { const f = e.target.files[0]; if (f) { close(); S.drafts = {}; connect(localFileSource(f)).catch(() => {}); } });
+  $("#pick2", ov).addEventListener("change", e => { const f = e.target.files[0]; if (f) { close(); for (const k of Object.keys(S.drafts)) if (inYear(k)) delete S.drafts[k]; connect(localFileSource(f)).catch(() => {}); } });
 }
 
 /* ---------- 전역 이벤트 ---------- */

@@ -36,6 +36,8 @@ npm ci                             # 처음 한 번
 node build.mjs                     # 저장소 루트에 배포 파일 빌드
 node build.mjs --dev <파일.xlsx>   # 로컬 테스트 (http://localhost:5173, 샘플은 source/dev/에만)
 node test/roundtrip.mjs <원본.xlsx> <결과.xlsx> <비교.json>   # 엔진 읽기/쓰기 테스트
+node test/year-switch.mjs                                     # 달력(2024~2035)·연도 전환 테스트 (합성 엑셀, 브라우저 필요)
+node test/calendar.mjs <파일.xlsx> <연도>                     # 실제 파일 달력 검수
 ```
 
 ## 배포
@@ -49,4 +51,9 @@ Pages 설정: Settings → Pages → Source `Deploy from a branch` → Branch `c
 - **안드로이드**: Chrome으로 접속 → ⋮ 메뉴 → "앱 설치"
 
 ## 해마다 바꿀 것
-새해 파일을 쓰려면 앱 설정(⚙)에서 OneDrive 파일 경로를 `부동산/2027 목실감.xlsx`처럼 바꾸면 됨.
+1. 새해 파일을 만들고 달력 검수: `node test/calendar.mjs "<2027 목실감.xlsx>" 2027` (문제 0건이어야 함. 5주/6주짜리 달이 해마다 달라짐)
+2. OneDrive `부동산` 폴더에 올림
+3. 지난해 마지막 기록을 저장한 뒤, 앱 설정(⚙)에서 OneDrive 파일 경로를 `부동산/2027 목실감.xlsx`처럼 바꿈
+
+- 다른 해의 저장 안 한 기록은 지우지 않고 기기에 보관하며, 화면에 안내가 뜸. 그 해 파일로 돌아가면 저장할 수 있음.
+- 돌아보기 칸: 2027 파일부터 `반성할점` 대신 `Self칭찬` (A열 라벨을 정확히 이렇게 적어야 앱이 읽음)
