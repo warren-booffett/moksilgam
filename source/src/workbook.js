@@ -4,7 +4,7 @@
 
 const MONTH_SHEET = m => `${m}월`; // m: 1~12
 const DAY_COLS = [2, 7, 12, 17, 22, 27, 32]; // B,G,L,Q,V,AA,AF (일~토 블록의 첫 열)
-const NOTE_LABELS = ["확언", "잘한점", "아쉬운점", "반성할점"];
+const NOTE_LABELS = ["확언", "잘한점", "아쉬운점", "반성할점", "Self칭찬"]; // 2027 파일부터 반성할점 → Self칭찬 (지난 해 파일도 그대로 읽음)
 
 /* ---------- 주소 유틸 ---------- */
 export function colName(n) { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
@@ -134,6 +134,35 @@ export async function readSummary(wb, month) {
 }
 
 export const hasMonth = (wb, month) => !!wb.sheets[MONTH_SHEET(month)];
+
+// 1월 시트의 첫 날짜로 이 파일이 몇 년도인지 확인 (못 찾으면 null)
+export async function fileYear(wb) {
+  if (!hasMonth(wb, 1)) return null;
+  const first = (await readMonth(wb, 1))[0];
+  return first ? +first.date.slice(0, 4) : null;
+}
+
+// 달력 검수: 1~12월 시트에 그 해의 모든 날짜가 한 번씩, 요일 열에 맞게 있는지. 문제 목록을 돌려줌 (빈 배열이면 정상)
+export async function checkCalendar(wb, year) {
+  const bad = [];
+  for (let m = 1; m <= 12; m++) {
+    if (!hasMonth(wb, m)) { bad.push(`${m}월 시트 없음`); continue; }
+    const seen = new Map();
+    for (const d of await readMonth(wb, m)) {
+      if (+d.date.slice(0, 4) !== year) bad.push(`${m}월 시트에 다른 연도 ${d.date}`);
+      if (new Date(d.date + "T00:00:00Z").getUTCDay() !== DAY_COLS.indexOf(d.col)) bad.push(`${d.date} 요일 열이 안 맞음`);
+      if (!d.taskRows.length) bad.push(`${d.date} 목표 칸 없음`);
+      if (!d.gratRows.length) bad.push(`${d.date} 감사일기 칸 없음`);
+      seen.set(d.date, (seen.get(d.date) || 0) + 1);
+    }
+    const last = new Date(Date.UTC(year, m, 0)).getUTCDate();
+    for (let k = 1; k <= last; k++) {
+      const iso = `${year}-${String(m).padStart(2, "0")}-${String(k).padStart(2, "0")}`, n = seen.get(iso) || 0;
+      if (n !== 1) bad.push(n ? `${iso} 칸이 ${n}개` : `${iso} 칸 없음`);
+    }
+  }
+  return bad;
+}
 
 /* ---------- 셀 쓰기 (XML 부분 수정) ---------- */
 function cellXml(ref, style, value) {

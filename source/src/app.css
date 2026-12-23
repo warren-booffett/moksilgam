@@ -241,3 +241,6 @@ a.primary { display: block; box-sizing: border-box; text-align: center; text-dec
 .wgrat p { margin: 0; font-size: 20px; line-height: 1.75; color: #3a414d; letter-spacing: -0.02em; word-break: keep-all; overflow-wrap: anywhere; }
 
 .rangebar { display: flex; align-items: center; gap: 6px; } .rangebar .field { padding: 8px 6px; font-size: 14px; flex: 1; }
+
+/* 연도 안내 (지난해 파일 연결 중 / 다른 해의 저장 안 한 기록 보관 중) */
+.year-note { margin: 10px 14px 0; padding: 10px 12px; border-radius: 12px; background: var(--fail-soft); color: var(--ink); font-size: 14px; line-height: 1.5; word-break: keep-all; }
