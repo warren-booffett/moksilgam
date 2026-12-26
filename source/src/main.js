@@ -611,6 +611,16 @@ async function copyFrom(el, btn) {
 }
 // 월부 목실감 게시판 글쓰기 화면 (게시판이 '부동산 / 매일실천 / 목실감'으로 미리 선택돼서 열림)
 const WEOLBU_WRITE = "https://weolbu.com/community/form?nav=2041";
+// 안드로이드는 weolbu.com 링크를 월부 앱으로 넘겨버려서, 삼성 인터넷 앱을 콕 집어 엶 (없는 폰이면 지금 브라우저에서 열림)
+const SAMSUNG_INTERNET = "com.sec.android.app.sbrowser";
+function openWeolbu() {
+  const ua = navigator.userAgent;
+  if (!/Android/i.test(ua)) { window.open(WEOLBU_WRITE, "_blank", "noopener"); return; }
+  const intent = `intent://${WEOLBU_WRITE.replace("https://", "")}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=${SAMSUNG_INTERNET};S.browser_fallback_url=${encodeURIComponent(WEOLBU_WRITE)};end`;
+  // 이미 삼성 인터넷이면 새 탭으로 열어 이 화면을 남겨둠. 다른 브라우저면 빈 탭이 남지 않게 바로 넘김
+  if (/SamsungBrowser/i.test(ua)) window.open(intent, "_blank", "noopener");
+  else location.href = intent;
+}
 
 const toBlob = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 function resized(src, w) {
@@ -714,10 +724,9 @@ function showImages(files, mode) {
     if (e.target.closest("[data-share]")) { try { await navigator.share({ files }); } catch {} return; }
     const go = e.target.closest("[data-go]");
     if (go) {
-      // 제목 복사와 새 창 열기는 같은 탭(사용자 동작) 안에서 바로 해야 막히지 않음
-      const copying = copyText(title);
-      window.open(WEOLBU_WRITE, "_blank", "noopener");
-      const ok = await copying;
+      // 다른 앱으로 넘어가면 복사가 끊길 수 있어서, 복사를 마친 뒤 바로 엶
+      const ok = await copyText(title);
+      openWeolbu();
       flash(go, ok ? "제목 복사됨 · 월부에 붙여넣으세요" : "제목 복사 실패 · 아래 버튼으로 다시", ok);
       toast(ok ? "제목을 복사했어요" : "제목을 복사하지 못했어요");
       return;
