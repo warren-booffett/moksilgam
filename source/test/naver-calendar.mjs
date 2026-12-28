@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { createRequire } from "node:module";
 import JSZip from "jszip";
-import { openWorkbook, readMonth } from "../src/workbook.js";
+import { openWorkbook, readMonth, writeDay, saveWorkbook } from "../src/workbook.js";
 import { makeXlsx, appServer } from "./helpers.mjs";
 import worker from "../../relay/worker.js";
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -79,48 +79,67 @@ try {
   const shot = async n => { if (shots) await page.screenshot({ path: path.join(shots, n + ".png") }); };
   const read = async iso => (await readMonth(await openWorkbook(JSZip, files[FILE]), +iso.slice(5, 7))).find(d => d.date === iso);
   const g = i => page.inputValue(`[data-g="${i}"]`);
-  const open = async () => { await page.goto(base); await page.waitForSelector(".daytitle"); await page.waitForTimeout(900); };
-  const waitPut = async n => { for (let i = 0; i < 50 && puts < n; i++) await page.waitForTimeout(100); assert.equal(puts, n); await page.waitForTimeout(400); };
+  const open = async () => { await page.goto(base); await page.waitForSelector(".daytitle"); await page.waitForFunction(() => document.querySelector(".sync.ok, .sync.dirty")); };
+  const waitPut = async n => { for (let i = 0; i < 50 && puts < n; i++) await page.waitForTimeout(100); assert.equal(puts, n); await page.waitForTimeout(300); };
+  const pick = async (...isos) => { await page.click("#openSync"); await page.click('[data-sq="clear"]'); for (const k of isos) await page.click(`[data-spick="${k}"]`); };
+  const go = () => page.click("[data-sgo]"), review = () => page.waitForSelector("[data-sback]");
+  const type = async (i, t) => { await page.fill(`[data-g="${i}"]`, t); await page.click("#saveBtn"); };
 
-  await open(); await page.click("#openSettings");
+  await open(); calls.length = 0; await page.click("#openSync"); // 연결 전이면 설정으로 안내
   await page.fill("#calUrl", base); await page.fill("#calKey", "wrong-key"); await page.click("#calSave");
-  await page.waitForFunction(() => /맞지 않아요/.test(document.querySelector("#calMsg").textContent)); await page.locator("#calSave").scrollIntoViewIfNeeded(); await shot("cal-1-settings");
-  await page.fill("#calKey", env.RELAY_KEY); await page.click("#calSave"); await waitPut(1);
-  assert.equal(await g(0), "가족과 저녁 & <국밥>"); assert.equal(await g(1), "임장을 무사히, 마쳐서 감사");
-  assert.match(await page.locator(".cal-note").textContent(), /1개는 넣지 못했어요/); await page.locator(".cal-note").scrollIntoViewIfNeeded(); await shot("cal-2-day");
-  assert.deepEqual((await read("2026-12-28")).gratitude, ["가족과 저녁 & <국밥>", "임장을 무사히, 마쳐서 감사"]);
-  assert.equal((await read("2026-12-27")).gratitude[0], "접힌 줄이 이어져도 읽힘");
+  await page.waitForFunction(() => /맞지 않아요/.test(document.querySelector("#calMsg").textContent));
+  await page.fill("#calKey", env.RELAY_KEY); await page.click("#calSave"); await page.waitForSelector(".overlay", { state: "detached" });
+  calls.length = 0; await open(); await page.waitForTimeout(500);
+  assert.equal(calls.length, 0); assert.equal(puts, 0); ok("연결 뒤에도 앱을 켤 때는 네이버에서 가져오지 않음");
+
+  // 여러 날짜 선택. 27일은 이미 같음, 25일은 일정 없음, 24일은 양식 아님
+  await pick("2026-12-24", "2026-12-25", "2026-12-27", "2026-12-28"); await shot("sync-1-pick");
+  assert.match(await page.locator("[data-sgo]").textContent(), /4일/); await go(); await review();
+  const body = await page.locator(".sheet-modal").textContent();
+  assert.match(body, /12월 25일 \(금\)\s*네이버 캘린더에 '감사일기' 일정이 없어요/); assert.match(body, /양식이 아니라서/); assert.match(body, /칸이 2개라서 1개는/); await shot("sync-2-result");
+  await page.click("[data-sapply]"); await waitPut(1);
+  assert.deepEqual((await read("2026-12-28")).gratitude, ["가족과 저녁 & <국밥>", "임장을 무사히, 마쳐서 감사"]); assert.equal((await read("2026-12-27")).gratitude[0], "접힌 줄이 이어져도 읽힘");
+  assert.equal((await read("2026-12-26")).gratitude[0], "");
   assert.ok((await read("2026-12-28")).tasks.every(t => !t.name)); assert.equal(await page.locator(".task-name").evaluateAll(e => e.some(t => t.value === "독서")), true);
-  assert.equal(await page.locator(".savebar").isHidden(), true);
-  ok("설정에서 연결하면 빈칸에 채워지고 엑셀에 자동 저장 (루틴은 멋대로 저장 안 함, 칸 넘침 안내)");
+  ok("고른 날짜만 동기화되고 엑셀에 저장 (일정 없음·양식 아님·칸 넘침 안내, 루틴은 저장 안 함)");
 
-  await open(); assert.equal(puts, 1); ok("다시 켜도 바뀐 게 없으면 저장하지 않음");
+  await pick("2026-12-26"); await go(); await waitPut(2); assert.equal(await page.locator(".overlay").count(), 0);
+  assert.equal((await read("2026-12-26")).gratitude[0], "한국 시간으로는 26일"); ok("물어볼 것이 없으면 바로 저장");
 
-  await page.fill('[data-g="1"]', ""); await page.click("#saveBtn"); await waitPut(2);
-  await open(); assert.equal(puts, 2); assert.equal(await g(1), ""); ok("앱에서 지운 감사일기는 다시 살아나지 않음");
+  await pick("2026-12-27"); await go(); await review(); assert.match(await page.locator(".sheet-modal").textContent(), /이미 같은 내용/);
+  assert.equal(await page.locator("[data-sapply]").count(), 0); await page.click(".head [data-x]"); ok("이미 같으면 저장하지 않음");
 
-  events = [vevent(";VALUE=DATE:20261228", "감사일기", "1. 캘린더에서 고침\\n2. 새로 적음")];
-  await open(); await waitPut(3); assert.equal(await g(0), "가족과 저녁 & <국밥>"); assert.equal(await g(1), "새로 적음"); ok("이미 적힌 칸은 안 덮어쓰고 빈칸만 채움");
+  // 겹치면 물어봄
+  events = [vevent(";VALUE=DATE:20261228", "감사일기", "1. 네이버 28 하나\\n2. 네이버 28 둘"), vevent(";VALUE=DATE:20261227", "감사일기", "1. 네이버 27 하나\\n2. 네이버 27 둘")];
+  await pick("2026-12-27", "2026-12-28"); await go(); await review();
+  assert.equal(await page.locator("[data-sapply]").isDisabled(), true);
+  await page.click('[data-iso="2026-12-27"][data-choose="keep"]'); assert.match(await page.locator("[data-sapply]").textContent(), /1일 더/);
+  await page.click('[data-iso="2026-12-28"][data-choose="naver"]'); await shot("sync-3-ask"); await page.click("[data-sapply]"); await waitPut(3);
+  assert.deepEqual((await read("2026-12-27")).gratitude, ["접힌 줄이 이어져도 읽힘", "네이버 27 둘"]); assert.deepEqual((await read("2026-12-28")).gratitude, ["네이버 28 하나", "네이버 28 둘"]);
+  ok("겹치는 날마다 기존 유지 / 네이버 캘린더로 선택한 대로 저장");
 
-  // 직접 적다 만 기록이 있으면 자동 저장하지 않음
-  await page.click('[data-date="2026-12-27"]'); await page.fill('[data-g="1"]', "직접 적는 중"); await page.locator('[data-g="1"]').blur();
-  events.push(vevent(";VALUE=DATE:20261230", "감사일기", "1. 미래"), vevent(";VALUE=DATE:20261226", "감사일기", "2. 둘째"));
-  await open(); assert.equal(puts, 3); assert.match(await page.locator("#saveBtn").textContent(), /\(2\)/);
-  await page.click("#saveBtn"); await waitPut(4);
-  assert.deepEqual((await read("2026-12-27")).gratitude, ["접힌 줄이 이어져도 읽힘", "직접 적는 중"]); assert.deepEqual((await read("2026-12-26")).gratitude, ["한국 시간으로는 26일", "둘째"]);
-  assert.equal((await read("2026-12-30")).gratitude[0], ""); ok("적다 만 기록이 있으면 저장 버튼에 맡김");
+  await type(0, "내가 고침"); await waitPut(4);
+  await pick("2026-12-27", "2026-12-28"); await go(); await review(); await page.click('[data-all="keep"]'); await page.click("[data-sapply]"); await page.waitForTimeout(400);
+  assert.equal(puts, 4); assert.equal(await g(0), "내가 고침"); ok("모두 기존 유지를 고르면 아무것도 바꾸지 않음");
 
-  // 자동 저장 도중에 같은 날을 적기 시작해도 양쪽 다 보존
-  events = [vevent(";VALUE=DATE:20261220", "감사일기", "1. 자동")]; let typed = false;
-  hooks.onPut = async () => { puts++; if (!typed) { typed = true; await page.click('[data-date="2026-12-28"]'); await page.focus('.task [data-f="name"]'); await page.keyboard.type("abc"); } };
-  await open(); await waitPut(5);
-  assert.equal(await page.evaluate(() => document.activeElement.value), "abc"); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(800);
-  assert.equal((await read("2026-12-20")).gratitude[0], "자동"); assert.match(await page.locator("#saveBtn").textContent(), /\(1\)/);
-  await page.click("#saveBtn"); await waitPut(6);
-  const d = await read("2026-12-28"); assert.equal(d.tasks[0].name, "abc"); assert.deepEqual(d.gratitude, ["가족과 저녁 & <국밥>", "새로 적음"]);
-  ok("자동 저장 중에 적던 내용과 커서가 유지됨");
+  // 저장 안 한 기록 위에 동기화해도 다른 칸은 보존
+  await page.fill('.task[data-i="0"] [data-f="name"]', "임장"); await page.locator('.task[data-i="0"] [data-f="name"]').blur();
+  await pick("2026-12-28"); await go(); await review(); await page.click('[data-choose="naver"]'); await page.click("[data-sapply]"); await waitPut(5);
+  const d = await read("2026-12-28"); assert.equal(d.tasks[0].name, "임장"); assert.deepEqual(d.gratitude, ["네이버 28 하나", "네이버 28 둘"]); ok("적고 있던 목표도 함께 보존");
 
-  reject = true; await open(); assert.match(await page.locator(".cal-note").textContent(), /로그인이 거절/); reject = false;
-  ok("네이버 연결이 안 되면 화면에 안내");
+  // 고르는 사이에 PC에서 그 칸을 바꿨으면 덮어쓰지 않음
+  events = [vevent(";VALUE=DATE:20261228", "감사일기", "1. 새 네이버")];
+  await pick("2026-12-28"); await go(); await review(); await page.click('[data-choose="naver"]');
+  const wb = await openWorkbook(JSZip, files[FILE]), day = (await readMonth(wb, 12)).find(x => x.date === "2026-12-28");
+  await writeDay(wb, day, { gratitude: ["PC에서 고침", "네이버 28 둘"] }); files[FILE] = Buffer.from(await saveWorkbook(wb));
+  await page.click("[data-sapply]"); await waitPut(6); assert.equal((await read("2026-12-28")).gratitude[0], "PC에서 고침"); ok("그사이 엑셀에서 바뀐 칸은 지킴");
+
+  // 두 달 넘게 떨어진 날짜도 한 번에
+  events = [vevent(";VALUE=DATE:20260301", "감사일기", "1. 삼월"), vevent(";VALUE=DATE:20261220", "감사일기", "1. 십이월")];
+  await pick("2026-12-20"); for (let m = 12; m > 3; m--) await page.click('[data-smon="-1"]'); await page.click('[data-spick="2026-03-01"]'); await go(); await waitPut(7);
+  assert.equal((await read("2026-03-01")).gratitude[0], "삼월"); assert.equal((await read("2026-12-20")).gratitude[0], "십이월"); ok("멀리 떨어진 날짜도 한 번에 동기화");
+
+  reject = true; await pick("2026-12-28"); await go(); await page.waitForFunction(() => /로그인이 거절/.test(document.querySelector(".sheet-modal").textContent)); reject = false; assert.equal(puts, 7);
+  ok("네이버 연결이 안 되면 안내하고 고른 날짜 유지");
   assert.deepEqual(errors, []); ok("화면 오류 없음");
 } finally { await browser.close(); server.close(); }

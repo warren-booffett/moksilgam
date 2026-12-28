@@ -243,5 +243,12 @@ a.primary { display: block; box-sizing: border-box; text-align: center; text-dec
 .rangebar { display: flex; align-items: center; gap: 6px; } .rangebar .field { padding: 8px 6px; font-size: 14px; flex: 1; }
 
 /* 연도 안내 (지난해 파일 연결 중 / 다른 해의 저장 안 한 기록 보관 중) */
-.cal-note { margin: 8px 4px 0; word-break: keep-all; }
+/* 네이버 캘린더 동기화 */
+.sync-btn { margin-top: 10px; }
+.sheet-modal .primary:disabled { opacity: .5; cursor: default; }
+.sync-day { gap: 8px; } .sync-day h3 { color: var(--ink); }
+.sync-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sync-opt { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 1.5px solid var(--line); background: var(--surface); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.sync-opt b { font-size: 13px; color: var(--muted); }
+.sync-opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); } .sync-opt[aria-pressed="true"] b { color: var(--accent); }
 .year-note { margin: 10px 14px 0; padding: 10px 12px; border-radius: 12px; background: var(--fail-soft); color: var(--ink); font-size: 14px; line-height: 1.5; word-break: keep-all; }

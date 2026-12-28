@@ -13,5 +13,6 @@ export async function fetchGratitude({ url, key }, from, to) {
   try { body = await res.json(); } catch { throw new Error("중계 서버 주소가 맞는지 확인해 주세요"); }
   if (!res.ok) throw new Error(body.error || `중계 서버 오류 (${res.status})`);
   if (!Array.isArray(body.days)) throw new Error("중계 서버 주소가 맞는지 확인해 주세요");
-  return body.days;
+  // 엑셀 한 칸에 한 줄로 들어가게 줄바꿈·제어문자를 정리
+  return body.days.map(d => ({ ...d, items: (d.items || []).map(t => String(t ?? "").replace(/[\x00-\x1f\x7f\s]+/g, " ").trim()) }));
 }

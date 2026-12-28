@@ -50,8 +50,7 @@ const S = {
   source: null, wb: null, version: null, year: null,
   months: {},            // month → days[] (엑셀에서 읽은 그대로)
   summary: {},           // month → {monthTotal, cumulative}
-  drafts: {},            // date → {tasks, gratitude, notes} (앱에서 고친 것, 아직 저장 전). gratOnly면 캘린더에서 가져온 감사일기만 있는 것
-  cal: { err: "", notes: {} }, // 네이버 캘린더 연동 안내 (날짜별)
+  drafts: {},            // date → {tasks, gratitude, notes} (앱에서 고친 것, 아직 저장 전). sync가 있으면 네이버 캘린더에서 가져온 감사일기만 있는 것
   date: todayISO(), tab: "day",
   status: { kind: "ok", text: "" },
   share: { selected: [], secs: new Set(["one", "tasks", "total", "grat"]), layout: null, month: null, quality: store.get("quality", "auto"), rFrom: "", rTo: "" },
@@ -76,20 +75,20 @@ function view(iso) {
   const d = rawDay(iso);
   if (!d) return null;
   const dr = S.drafts[iso];
-  if (dr && !dr.gratOnly) return { ...d, tasks: dr.tasks, gratitude: dr.gratitude, notes: dr.notes, draft: true };
+  if (dr && !dr.sync) return { ...d, tasks: dr.tasks, gratitude: dr.gratitude, notes: dr.notes, draft: true };
   return {
     ...d,
-    ...(dr ? { draft: true, gratOnly: true } : {}),
+    ...(dr ? { draft: true, sync: true } : {}),
     tasks: d.tasks.map(t => ({ name: t.name, goal: toMin(t.goal), actual: toMin(t.actual), one: t.one })),
-    gratitude: dr ? fillBlanks(d.gratitude, dr.gratitude) : d.gratitude.slice(),
+    gratitude: dr ? mergeSync(d.gratitude, dr.sync) : d.gratitude.slice(),
     notes: Object.fromEntries(d.notes.map(n => [n.k, n.v])),
   };
 }
-// 엑셀에 적힌 칸은 그대로 두고 빈칸만 채움
-const fillBlanks = (cells, add) => cells.map((g, i) => (g.trim() ? g : add[i] || ""));
+// 네이버에서 가져온 감사일기를 엑셀 칸에 합침. 빈칸이거나, 바꾸기로 고른 그 내용(old)일 때만 넣음
+// (고른 뒤 다른 곳에서 엑셀이 바뀌었으면 그 내용을 지킴)
+const mergeSync = (cells, sync) => cells.map((g, i) => (sync[i] && (!g.trim() || g === sync[i].old) ? sync[i].text : g));
 function draftOf(iso) {
-  if (S.drafts[iso]?.gratOnly) markSeen(iso, S.drafts[iso].gratitude); // 가져온 감사일기를 여기서 지우면 다시 채우지 않음
-  if (!S.drafts[iso] || S.drafts[iso].gratOnly) { const v = viewDay(iso); S.drafts[iso] = { tasks: v.tasks.map(t => ({ ...t })), gratitude: v.gratitude.slice(), notes: { ...v.notes } }; }
+  if (!S.drafts[iso] || S.drafts[iso].sync) { const v = viewDay(iso); S.drafts[iso] = { tasks: v.tasks.map(t => ({ ...t })), gratitude: v.gratitude.slice(), notes: { ...v.notes } }; }
   return S.drafts[iso];
 }
 
@@ -123,7 +122,7 @@ function applyRoutines(tasks, iso) {
 // 지난 날짜는 아무것도 안 적힌 날에만 채움 (이미 기록한 과거를 바꿔 보이지 않게).
 function viewDay(iso) {
   const v = view(iso);
-  if (!v || (v.draft && !v.gratOnly) || !routinesFor(iso).length) return v;
+  if (!v || (v.draft && !v.sync) || !routinesFor(iso).length) return v;
   if (iso < todayISO() && !v.tasks.every(isEmptyTask)) return v;
   return { ...v, tasks: applyRoutines(v.tasks.map(t => ({ ...t })), iso) };
 }
@@ -162,16 +161,10 @@ async function adopt(data, version) {
   if (!inYear(S.date)) S.date = S.year < new Date().getFullYear() ? `${S.year}-12-31` : `${S.year}-01-01`;
   await ensureWeek(S.date);
   for (const iso of Object.keys(S.drafts)) if (inYear(iso)) await ensureMonth(monthOf(iso));
-  // 캘린더에서 가져온 감사일기가 엑셀에 다 들어갔으면 저장 대기 목록에서 뺌
-  for (const [iso, dr] of Object.entries(S.drafts)) {
-    const d = dr.gratOnly && rawDay(iso);
-    if (d && dr.gratitude.every((t, i) => !t || d.gratitude[i]?.trim())) { markSeen(iso, dr.gratitude); delete S.drafts[iso]; persistDrafts(); }
-  }
   render();
 }
 
-// auto: 캘린더에서 가져온 뒤 자동 저장. 쓰는 도중에 화면을 옮기거나 다시 그리지 않음. 저장됐으면 true
-async function saveAll({ auto = false } = {}) {
+async function saveAll() {
   if (!dirtyCount() || !S.source) return;
   try {
     if (S.status.kind === "login") throw Object.assign(new Error("로그인이 필요해요"), { needLogin: true }); // 이미 확인됨 → 기다리지 않고 바로
@@ -188,7 +181,7 @@ async function saveAll({ auto = false } = {}) {
       for (const [iso, dr] of Object.entries(pending)) {
         const day = (await readMonth(wb, monthOf(iso))).find(d => d.date === iso);
         if (!day) throw new Error(`${iso} 칸을 엑셀에서 찾지 못했어요`);
-        if (dr.gratOnly) { await writeDay(wb, day, { gratitude: fillBlanks(day.gratitude, dr.gratitude) }); continue; }
+        if (dr.sync) { await writeDay(wb, day, { gratitude: mergeSync(day.gratitude, dr.sync) }); continue; }
         // 자리(원씽·목표 n)를 그대로 유지해서 씀. 뒤쪽 빈 칸만 잘라냄.
         const tasks = dr.tasks.map(t => ({ ...t, name: (t.name || "").trim() }));
         while (tasks.length && isEmptyTask(tasks[tasks.length - 1])) tasks.pop();
@@ -197,27 +190,19 @@ async function saveAll({ auto = false } = {}) {
       const bytes = await saveWorkbook(wb, "uint8array");
       try {
         const res = await S.source.save(bytes, version);
-        const saved = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-        if (auto) {
-          // 입력 중이면 손을 뗀 뒤 반영 (applyFresh). 저장 대기 목록은 adopt가 엑셀 내용을 확인하고 정리
-          await applyFresh(saved, res.version);
-          setStatus("ok", `${S.source.label} · 저장됨 ${timeNow()}`);
-          return true;
-        }
         // 저장하는 사이에 더 고친 날짜는 남겨서 다음에 저장
         for (const iso of Object.keys(pending)) if (JSON.stringify(S.drafts[iso]) === JSON.stringify(pending[iso])) delete S.drafts[iso];
         persistDrafts();
-        await adopt(saved, res.version);
+        await adopt(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), res.version);
         setStatus("ok", S.source.kind === "local" ? "수정된 엑셀 파일을 내려받았어요" : `${S.source.label} · 저장됨 ${timeNow()}`);
         toast(S.source.kind === "local" ? "수정된 파일을 내려받았어요" : "엑셀에 저장했어요");
-        return;
+        return true;
       } catch (e) { if (!e.conflict) throw e; /* 그사이 다른 곳에서 바뀜 → 다시 받아서 재시도 */ }
     }
     throw new Error("다른 곳에서 파일이 계속 바뀌고 있어요. 잠시 뒤 다시 저장해 주세요.");
   } catch (e) {
     if (e.needLogin) {
       // 적은 기록은 기기에 남아 있음 → Microsoft에 다녀온 뒤 자동으로 이어서 저장
-      if (auto) { setStatus("login", "로그인 필요 · 눌러서 연결"); return; }
       store.set("saveAfterLogin", true);
       setStatus("login", "로그인 확인 후 저장할게요");
       toast("로그인을 확인하고 이어서 저장할게요");
@@ -353,7 +338,7 @@ function dayHTML() {
 
     <div class="section-h"><span>감사일기</span><span class="hint">월부 감사일기로 복사는 '올리기'에서</span></div>
     <div class="grat">${v.gratitude.map((g, i) => `<div class="gline"><b class="num">${i + 1}</b><textarea rows="1" data-g="${i}" placeholder="오늘 감사한 일">${esc(g)}</textarea></div>`).join("")}</div>
-    ${[S.cal.notes[S.date], S.cal.err && `네이버 캘린더: ${S.cal.err}`].filter(Boolean).map(t => `<div class="hint cal-note" role="status">${esc(t)}</div>`).join("")}
+    <button class="secondary sync-btn" id="openSync">네이버 캘린더랑 동기화하기</button>
 
     ${noteKeys.length ? `<div class="section-h"><span>확언 · 돌아보기</span></div>
     <div class="notes">${noteKeys.map(k => `<div class="note"><label for="n-${k}">${k}</label><textarea id="n-${k}" rows="1" data-n="${k}">${esc(v.notes[k])}</textarea></div>`).join("")}</div>` : ""}
@@ -440,6 +425,7 @@ function bindDay() {
       if (slot > 0) { d.tasks[slot].name = " "; render(); const inp = $(`.task[data-i="${slot}"] .task-name`); d.tasks[slot].name = ""; inp.value = ""; inp.focus(); }
     }
     if (b.id === "loadPrev") loadPrevGoals();
+    if (b.id === "openSync") openSync();
   });
 }
 async function loadPrevGoals() {
@@ -849,62 +835,128 @@ function statsHTML() {
   </div>`;
 }
 
-/* ---------- 네이버 캘린더 '감사일기' 가져오기 ---------- */
-const CAL_DAYS = 31; // 오늘부터 며칠 전까지 볼지
+/* ----- 네이버 캘린더 동기화: 날짜 고르기 → 가져오기 → 겹치면 물어보기 → 저장. 누를 때만 가져옴 ----- */
 const calConf = () => { const c = store.get("cal", null); return c?.url && c?.key ? c : null; };
-// 한 번 엑셀에 넣은 내용은 기억해 둠 → 앱이나 엑셀에서 지운 감사일기가 다시 살아나지 않게 (60일 지난 기록은 정리)
-function markSeen(iso, gratitude) {
-  const all = store.get("calSeen", {}) || {}, cut = addDays(todayISO(), -60);
-  for (const k of Object.keys(all)) if (k < cut) delete all[k];
-  gratitude.forEach((t, i) => { if (t) (all[iso] ||= {})[i] = t; });
-  store.set("calSeen", all);
-}
-const fetchCalendar = conf => fetchGratitude(conf, addDays(todayISO(), -CAL_DAYS), todayISO());
-let lastCal = 0, pendingCal = null, pullingCal = false;
-async function pullCalendar() {
+const dayLabel = iso => { const d = parse(iso); return `${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`; };
+async function openSync() {
   const conf = calConf();
-  if (!conf || pullingCal || !S.wb || S.source?.kind !== "onedrive" || Date.now() - lastCal < 60000) return;
-  pullingCal = true; lastCal = Date.now();
-  try { const days = await fetchCalendar(conf); S.cal.err = ""; await applyCalendar(days); }
-  catch (e) { S.cal.err = e.message || "감사일기를 가져오지 못했어요"; if (!typing() && !$(".overlay")) render(); }
-  finally { pullingCal = false; }
-}
-async function applyCalendar(days) {
-  if (typing() || $(".overlay") || pendingFresh || S.status.kind === "busy") { pendingCal = days; return; } // 손을 떼면 반영
-  pendingCal = null;
-  const seen = store.get("calSeen", {}) || {};
-  const before = JSON.stringify(S.cal.notes), hadErr = !!$(".cal-note");
-  let added = 0;
-  S.cal.notes = {};
-  for (const { date: iso, items, unnumbered } of days) {
-    if (!inYear(iso)) continue;
-    await ensureMonth(monthOf(iso));
-    const v = view(iso); if (!v) continue;
-    if (unnumbered) S.cal.notes[iso] = "네이버 캘린더 메모가 1. 2. 3. 양식이 아니라서 가져오지 않았어요";
-    const over = items.slice(v.gratitude.length).filter(Boolean).length;
-    if (over) S.cal.notes[iso] = `엑셀 감사일기 칸이 ${v.gratitude.length}개라서 네이버 캘린더의 ${over}개는 넣지 못했어요`;
-    const fill = v.gratitude.map((g, i) => { const t = (items[i] || "").trim(); return t && !g.trim() && seen[iso]?.[i] !== t ? t : ""; });
-    markSeen(iso, rawDay(iso).gratitude.map((g, i) => (g.trim() && g.trim() === items[i]?.trim() ? items[i].trim() : "")));
-    const n = fill.filter(Boolean).length; if (!n) continue;
-    added += n;
-    const dr = S.drafts[iso];
-    if (dr && !dr.gratOnly) { dr.gratitude = fillBlanks(dr.gratitude, fill); markSeen(iso, fill); }
-    else S.drafts[iso] = { gratOnly: true, tasks: [], notes: {}, gratitude: fill.map((t, i) => t || dr?.gratitude[i] || "") };
-  }
-  if (added) persistDrafts();
-  if (added || hadErr || JSON.stringify(S.cal.notes) !== before) render();
-  // 직접 적다 만 기록이 있으면 함께 저장해 버리지 않고 저장 버튼에 맡김
-  const mine = Object.entries(S.drafts).filter(([iso]) => inYear(iso));
-  if (mine.length && mine.every(([, d]) => d.gratOnly)) { if (await saveAll({ auto: true })) toast("네이버 캘린더의 감사일기를 엑셀에 저장했어요"); }
-  else if (added) toast(`네이버 캘린더에서 감사일기 ${added}개를 가져왔어요. 저장을 눌러 주세요`);
+  if (!conf) { await openSettings(); $("#calUrl")?.scrollIntoView({ block: "center" }); toast("먼저 네이버 캘린더를 연결해 주세요"); return; }
+  const picked = new Set(view(S.date) ? [S.date] : []), choice = {}; // choice: 날짜 → "keep" | "naver"
+  let month = monthOf(S.date), busy = false, msg = "", plans = null;
+  const ov = document.createElement("div"); ov.className = "overlay";
+  const head = t => `<div class="head"><strong>${t}</strong><button class="icon-btn" data-x aria-label="닫기">✕</button></div>`;
+
+  const pickHTML = () => {
+    const y = S.year, first = new Date(y, month - 1, 1).getDay(), last = new Date(y, month, 0).getDate();
+    let cal = DOW.map(d => `<div class="dow">${d}</div>`).join("") + "<div></div>".repeat(first);
+    for (let d = 1; d <= last; d++) {
+      const iso = `${y}-${pad(month)}-${pad(d)}`, v = view(iso), on = picked.has(iso);
+      cal += `<button class="d ${v?.gratitude.some(g => g.trim()) ? "has" : ""} ${on ? "sel" : ""} ${iso === todayISO() ? "today" : ""}" data-spick="${iso}" aria-pressed="${on}" ${v && !busy ? "" : "disabled"}>${d}</button>`;
+    }
+    const dis = busy ? "disabled" : "";
+    return `${head("네이버 캘린더 동기화")}
+      <div class="hint">가져올 날짜를 모두 골라 주세요. 점은 이미 감사일기가 있는 날이에요.</div>
+      <div class="monthbar"><button class="icon-btn" data-smon="-1" ${month <= 1 || busy ? "disabled" : ""} aria-label="이전 달">‹</button><strong>${y}년 ${month}월</strong><button class="icon-btn" data-smon="1" ${month >= 12 || busy ? "disabled" : ""} aria-label="다음 달">›</button></div>
+      <div class="cal">${cal}</div>
+      <div class="chips"><button class="chip" data-sq="week" ${dis}>최근 7일</button><button class="chip" data-sq="month" ${dis}>이 달 전체</button><button class="chip" data-sq="clear" ${dis}>선택 해제</button></div>
+      ${msg ? `<div class="hint" role="status">${esc(msg)}</div>` : ""}
+      <button class="primary" data-sgo ${busy || !picked.size ? "disabled" : ""}>${busy ? "네이버 캘린더에서 가져오는 중…" : picked.size ? `선택한 ${picked.size}일 동기화하기` : "날짜를 골라 주세요"}</button>`;
+  };
+  const reviewHTML = () => {
+    const asks = plans.filter(p => p.clash.length), left = asks.filter(p => !choice[p.iso]).length, any = plans.some(p => p.fill.length || p.clash.length);
+    const lines = (p, k) => p.clash.map(c => `<span>${c.i + 1}. ${esc(c[k])}</span>`).join("");
+    const opt = (p, v, t, k) => `<button class="sync-opt" data-choose="${v}" data-iso="${p.iso}" aria-pressed="${choice[p.iso] === v}"><b>${t}</b>${lines(p, k)}</button>`;
+    return `${head(asks.length ? "어느 감사일기로 할까요?" : "동기화 결과")}
+      ${asks.length ? `<div class="hint">이미 적힌 감사일기와 내용이 다른 날이 ${asks.length}일 있어요. 겹치는 번호만 바뀌고, 빈칸은 네이버 내용으로 채워요.</div>` : ""}
+      ${asks.length > 1 ? `<div class="chips"><button class="chip" data-all="keep">모두 기존 유지</button><button class="chip" data-all="naver">모두 네이버 캘린더로</button></div>` : ""}
+      ${plans.map(p => `<div class="panel sync-day"><h3>${dayLabel(p.iso)}</h3>
+        ${p.clash.length ? `<div class="sync-opts" role="group" aria-label="${dayLabel(p.iso)} 감사일기 고르기">${opt(p, "keep", "기존 유지", "old")}${opt(p, "naver", "네이버 캘린더로", "text")}</div>` : ""}
+        ${p.notes.map(n => `<div class="hint">${esc(n)}</div>`).join("")}</div>`).join("")}
+      ${any ? `<button class="primary" data-sapply ${left ? "disabled" : ""}>${left ? `${left}일 더 골라 주세요` : "엑셀에 저장하기"}</button>` : `<button class="primary" data-x>닫기</button>`}
+      <button class="secondary" data-sback>날짜 다시 고르기</button>`;
+  };
+  const paint = () => { const m = $(".sheet-modal", ov), y = m?.scrollTop || 0; ov.innerHTML = `<div class="sheet-modal" role="dialog" aria-label="네이버 캘린더 동기화">${plans ? reviewHTML() : pickHTML()}</div>`; $(".sheet-modal", ov).scrollTop = y; };
+  const close = () => { ov.remove(); flushFresh(); };
+
+  // 고른 날짜마다 할 일 정리: 빈칸 채우기(fill), 내용이 달라 물어볼 칸(clash), 안내(notes)
+  const planFor = (iso, day) => {
+    const cells = view(iso).gratitude, items = day?.items || [], p = { iso, fill: [], clash: [], notes: [] };
+    cells.forEach((g, i) => {
+      const text = items[i]; if (!text || cleanLine(g) === text) return;
+      g.trim() ? p.clash.push({ i, old: g, text }) : p.fill.push({ i, old: "", text });
+    });
+    const over = items.slice(cells.length).filter(Boolean).length;
+    if (!day) p.notes.push("네이버 캘린더에 '감사일기' 일정이 없어요");
+    else if (day.unnumbered) p.notes.push("메모가 1. 2. 3. 양식이 아니라서 가져오지 못했어요");
+    else if (!items.some(Boolean)) p.notes.push("일정은 있지만 메모가 비어 있어요");
+    p.issue = p.notes.length > 0 || over > 0;
+    if (p.fill.length) p.notes.push(`빈칸 ${p.fill.length}개를 채워요`);
+    if (over) p.notes.push(`엑셀 감사일기 칸이 ${cells.length}개라서 ${over}개는 넣지 못해요`);
+    if (!p.notes.length && !p.clash.length) p.notes.push("이미 같은 내용이에요");
+    return p;
+  };
+  const run = async () => {
+    busy = true; msg = ""; paint();
+    try {
+      const want = [...picked].sort(), days = new Map();
+      for (let i = 0; i < want.length;) {
+        // 중계 서버는 한 번에 62일까지 → 가까운 날짜끼리 묶어서 요청
+        const from = want[i], limit = addDays(from, 60); let j = i;
+        while (j + 1 < want.length && want[j + 1] <= limit) j++;
+        for (const d of await fetchGratitude(conf, from, want[j])) days.set(d.date, d);
+        i = j + 1;
+      }
+      if (!ov.isConnected) return; // 기다리는 동안 닫음
+      plans = want.map(iso => planFor(iso, days.get(iso)));
+      for (const k of Object.keys(choice)) delete choice[k];
+    } catch (e) { msg = e.message || "감사일기를 가져오지 못했어요"; }
+    busy = false;
+    if (plans && plans.some(p => p.fill.length) && !plans.some(p => p.clash.length || p.issue)) return apply(); // 물어볼 것도 알릴 것도 없으면 바로 저장
+    paint(); $(".sheet-modal", ov).scrollTop = 0;
+  };
+  const apply = async () => {
+    ov.remove();
+    await flushFresh();
+    let n = 0;
+    for (const p of plans) {
+      const put = [...p.fill, ...(choice[p.iso] === "naver" ? p.clash : [])]; if (!put.length) continue;
+      n++;
+      const sync = {}; for (const { i, old, text } of put) sync[i] = { old, text };
+      const dr = S.drafts[p.iso];
+      if (dr && !dr.sync) dr.gratitude = mergeSync(dr.gratitude, sync);
+      else S.drafts[p.iso] = { sync: { ...dr?.sync, ...sync } };
+    }
+    if (!n) { toast("기존 감사일기를 그대로 두었어요"); return; }
+    persistDrafts(); render();
+    if (await saveAll()) toast(`감사일기 ${n}일을 동기화하고 저장했어요`);
+    render();
+  };
+  ov.addEventListener("click", async e => {
+    if ((e.target === ov && !busy) || e.target.closest("[data-x]")) return close();
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    const { spick, smon, sq, choose, iso, all } = b.dataset;
+    if (spick) picked.has(spick) ? picked.delete(spick) : picked.add(spick);
+    else if (smon) { month += +smon; await ensureMonth(month); }
+    else if (sq === "clear") picked.clear();
+    else if (sq === "week") { for (let i = 0; i < 7; i++) { const k = addDays(todayISO(), -i); if (!inYear(k)) continue; await ensureMonth(monthOf(k)); if (view(k)) picked.add(k); } }
+    else if (sq === "month") (S.months[month] || []).forEach(d => picked.add(d.date));
+    else if (choose) choice[iso] = choose;
+    else if (all) plans.forEach(p => { if (p.clash.length) choice[p.iso] = all; });
+    else if ("sback" in b.dataset) { plans = null; msg = ""; }
+    else if ("sgo" in b.dataset) return run();
+    else if ("sapply" in b.dataset) return apply();
+    else return;
+    paint();
+  });
+  paint(); document.body.appendChild(ov);
 }
 function calSettingsHTML() {
   const c = store.get("cal", null) || {};
   return `<div class="panel"><h3>네이버 캘린더 감사일기 ${calConf() ? "<span>연결됨</span>" : ""}</h3>
-      <div class="hint">제목이 '감사일기'인 일정의 메모(1. 2. 3.)를 앱을 켤 때 빈칸에 채우고 엑셀에 저장해요</div>
+      <div class="hint">기록 화면의 '네이버 캘린더랑 동기화하기'를 누를 때만 가져와요</div>
       <input class="field" id="calUrl" aria-label="중계 서버 주소" placeholder="중계 서버 주소 (…workers.dev)" autocapitalize="off" autocomplete="off" spellcheck="false" value="${esc(c.url)}">
       <input class="field" id="calKey" type="password" aria-label="접속 키" placeholder="접속 키 (RELAY_KEY)" autocomplete="off" value="${esc(c.key)}">
-      <button class="secondary" id="calSave">연결하고 지금 가져오기</button>
+      <button class="secondary" id="calSave">연결하기</button>
       <div class="hint" id="calMsg" role="status"></div>
       ${calConf() ? `<button class="secondary" id="calOff">연결 끊기</button>` : ""}</div>`;
 }
@@ -913,11 +965,8 @@ async function connectCalendar(ov, close) {
   if (!conf.url || !conf.key) { msg.textContent = "중계 서버 주소와 접속 키를 모두 넣어 주세요"; return; }
   btn.disabled = true; msg.textContent = "네이버 캘린더 확인 중…";
   try {
-    const days = await fetchCalendar(conf);
-    store.set("cal", conf); S.cal.err = ""; lastCal = Date.now();
-    close();
-    toast(days.length ? `연결됐어요. 감사일기 일정 ${days.length}개를 찾았어요` : `연결됐어요. 최근 ${CAL_DAYS}일에 '감사일기' 일정은 없어요`);
-    if (S.source?.kind === "onedrive") await applyCalendar(days);
+    await fetchGratitude(conf, todayISO(), todayISO()); // 실제로 읽히는지 확인만 함
+    store.set("cal", conf); close(); toast("네이버 캘린더를 연결했어요");
   } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
 }
 
@@ -934,12 +983,12 @@ async function openSettings() {
     <button class="secondary" id="reload">엑셀에서 다시 불러오기</button>
   </div>`;
   document.body.appendChild(ov);
-  const close = () => { ov.remove(); setTimeout(flushPending); };
+  const close = () => ov.remove();
   ov.addEventListener("click", async e => {
     if (e.target === ov || e.target.closest("[data-x]")) return close();
     const id = e.target.closest("button")?.id;
     if (id === "calSave") connectCalendar(ov, close);
-    if (id === "calOff") { store.set("cal", null); S.cal = { err: "", notes: {} }; pendingCal = null; close(); render(); toast("네이버 캘린더 연결을 끊었어요"); }
+    if (id === "calOff") { store.set("cal", null); close(); toast("네이버 캘린더 연결을 끊었어요"); }
     if (id === "login") signIn();
     if (id === "logout") { store.set("connected", false); signOut(); }
     if (id === "pathSave") { store.set("path", $("#pathIn").value.trim()); close(); connect(oneDriveSource(store.get("path", DEFAULT_PATH))).catch(() => {}); }
@@ -967,7 +1016,7 @@ document.addEventListener("click", async e => {
   if (b.dataset.tab) { S.tab = b.dataset.tab; if (S.tab === "share") S.share.month = monthOf(S.date); render(); scrollTo(0, 0); }
   else if (b.dataset.date) { S.date = b.dataset.date; render(); }
   else if (b.dataset.wk) await shiftWeek(+b.dataset.wk);
-  else if (b.id === "saveBtn") { b.disabled = true; await saveAll(); render(); flushPending(); }
+  else if (b.id === "saveBtn") { b.disabled = true; await saveAll(); render(); }
   else if (b.id === "openSettings") openSettings();
 });
 addEventListener("beforeunload", e => { if (dirtyCount()) { e.preventDefault(); e.returnValue = ""; } });
@@ -985,13 +1034,12 @@ async function applyFresh(data, version) {
   S.tab = keep.tab; render(); scrollTo(0, keep.y);
   return true;
 }
-// 입력 중이라 미뤄 둔 최신 엑셀·캘린더 감사일기를 반영
-async function flushPending() {
-  if (typing() || $(".overlay")) return;
-  if (pendingFresh) { const p = pendingFresh; if (await applyFresh(p.data, p.version)) setStatus("ok", `${S.source.label} · 최신 반영 ${timeNow()}`); }
-  if (pendingCal) await applyCalendar(pendingCal);
+async function flushFresh() {
+  if (!pendingFresh || typing() || $(".overlay")) return;
+  const p = pendingFresh;
+  if (await applyFresh(p.data, p.version)) setStatus("ok", `${S.source.label} · 최신 반영 ${timeNow()}`);
 }
-document.addEventListener("focusout", () => setTimeout(flushPending, 400));
+document.addEventListener("focusout", () => setTimeout(flushFresh, 400));
 async function syncNow({ force = false } = {}) {
   if (syncing || !S.source || S.source.kind !== "onedrive" || S.status.kind === "busy") return;
   if (!force && Date.now() - lastPull < 20000) return;
@@ -1012,7 +1060,6 @@ async function syncNow({ force = false } = {}) {
     if (e.needLogin) setStatus("login", "로그인 필요 · 눌러서 연결");
     else setStatus("err", (e.message || "최신 파일을 확인하지 못했어요") + " · 저장된 기록 표시 중");
   } finally { syncing = false; }
-  if (S.status.kind === "ok") pullCalendar();
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
 addEventListener("focus", () => syncNow());
@@ -1043,7 +1090,7 @@ addEventListener("focus", () => syncNow());
   let err = "";
   try {
     const acct = await signedInAccount();
-    if (acct) { await connect(oneDriveSource(path)); pullCalendar(); }
+    if (acct) await connect(oneDriveSource(path));
     else store.set("connected", false);
   } catch (e) {
     // 보관된 파일이 없을 때만 바로 Microsoft에 다녀옴 (보여줄 화면이 없으므로)
