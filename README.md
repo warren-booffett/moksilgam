@@ -9,6 +9,7 @@ OneDrive의 `부동산/2026 목실감.xlsx`를 원본으로 쓰는 폰용 웹앱
 - **루틴**: 매일 반복하는 목표를 정해진 자리(원씽·목표 1~6)와 목표 시간, 반복 요일과 함께 등록하면 기록 화면에 자동으로 채워짐.
   손대거나 저장하면 엑셀에 들어가고, 그날 ×로 지우면 다시 채우지 않음. 지난 날짜는 빈 날에만 채움. 루틴 목록은 기기(localStorage)에 저장
 - **올리기**: 달력에서 고르거나 **시작일~종료일 기간 선택**으로 여러 날짜를 한 번에 골라 공유 카드 이미지 만들기, **사진 용량 선택**(자동: 약 1.5MB 이하로 자동 축소 / 선명 PNG / 보통 / 작게 JPG), 월부 글 제목 자동 생성, 제목과 이미지를 복사한 뒤 월부 글쓰기 열기, 감사일기 텍스트 복사
+- **네이버 캘린더 연동**: 제목이 `감사일기`인 일정의 메모(1. 2. 3.)를 앱을 켤 때 빈칸에 채우고 엑셀에 저장. 중계 서버가 필요하며 설치 방법은 [`relay/README.md`](relay/README.md)
 - **통계**: 이번 달 투자 시간, 1만 시간 누적, 주차별 달성률
 - 오프라인에서도 앱 화면이 열림 (Service Worker, 엑셀 데이터는 캐시하지 않음)
 
@@ -28,6 +29,7 @@ OneDrive의 `부동산/2026 목실감.xlsx`를 원본으로 쓰는 폰용 웹앱
 ## 폴더 구조
 - 루트: 빌드된 배포 파일 (`index.html`, `app.js`, `app.css`, `sw.js` …). GitHub Pages가 이 파일들을 그대로 서비스함
 - `source/`: 소스 (`src/`, `public/`, `build.mjs`, `test/`)
+- `relay/`: 네이버 캘린더 중계 서버(Cloudflare Worker)와 설치 안내
 - `prototype/capture.html`: 초기 캡처 도구 프로토타입
 
 ## 명령어 (`source/` 폴더에서)
@@ -37,6 +39,7 @@ node build.mjs                     # 저장소 루트에 배포 파일 빌드
 node build.mjs --dev <파일.xlsx>   # 로컬 테스트 (http://localhost:5173, 샘플은 source/dev/에만)
 node test/roundtrip.mjs <원본.xlsx> <결과.xlsx> <비교.json>   # 엔진 읽기/쓰기 테스트
 node test/year-switch.mjs                                     # 달력(2024~2035)·연도 전환 테스트 (합성 엑셀, 브라우저 필요)
+node test/naver-calendar.mjs                                  # 네이버 캘린더 연동 테스트 (가짜 네이버 서버, 브라우저 필요)
 node test/calendar.mjs <파일.xlsx> <연도>                     # 실제 파일 달력 검수
 ```
 
