@@ -41,7 +41,7 @@ const fake = `
   export function oneDriveSource(p) { const u = "/od?p=" + encodeURIComponent(p); return { kind: "onedrive", path: p, label: p.split("/").pop(),
     async load() { const r = await fetch(u); if (!r.ok) throw new Error("파일 없음"); return { data: await r.arrayBuffer(), version: r.headers.get("x-v") }; },
     async save(b) { const r = await fetch(u, { method: "PUT", body: b }); return { version: r.headers.get("x-v") }; } }; }`;
-// files: 경로 → 엑셀 바이트. hooks.onPut: 저장 직전에 부름, hooks.route: 주소를 직접 처리하면 true
+// files: 경로 → 엑셀 바이트. hooks.onPut: 저장 직전에 부름, hooks.route: 주소를 직접 처리하면 true, hooks.appJs: 앱 코드를 바꿔서 내보냄
 export async function appServer(files, hooks = {}) {
   const ver = {};
   const built = await esbuild.build({ absWorkingDir: root, entryPoints: ["src/main.js"], bundle: true, format: "esm", write: false, external: ["html2canvas"],
@@ -55,9 +55,9 @@ export async function appServer(files, hooks = {}) {
       return r.writeHead(200, { "x-v": String((ver[p] ||= 1)) }).end(files[p]);
     }
     if (hooks.route && (await hooks.route(q, r, u))) return;
-    if (u.pathname === "/app.js") return r.writeHead(200, { "content-type": "text/javascript" }).end(built.outputFiles[0].contents);
-    const f = u.pathname === "/" ? "index.html" : u.pathname === "/app.css" ? "src/app.css" : "public" + u.pathname;
-    try { const d = fs.readFileSync(path.join(root, f)); r.writeHead(200, { "content-type": f.endsWith("html") ? "text/html" : f.endsWith("css") ? "text/css" : "application/octet-stream" }).end(d); } catch { r.writeHead(404).end(); }
+    if (u.pathname === "/app.js") return r.writeHead(200, { "content-type": "text/javascript" }).end(hooks.appJs ? hooks.appJs(built.outputFiles[0].text) : built.outputFiles[0].contents);
+    const f = ["/", "/index.html"].includes(u.pathname) ? "index.html" : u.pathname === "/app.css" ? "src/app.css" : "public" + u.pathname;
+    try { const d = fs.readFileSync(path.join(root, f)); r.writeHead(200, { "content-type": f.endsWith("html") ? "text/html" : f.endsWith("css") ? "text/css" : f.endsWith("js") ? "text/javascript" : "application/octet-stream" }).end(d); } catch { r.writeHead(404).end(); }
   }).listen(0, "127.0.0.1");
   await new Promise(res => server.once("listening", res));
   return server;

@@ -251,4 +251,5 @@ a.primary { display: block; box-sizing: border-box; text-align: center; text-dec
 .sync-opt { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 1.5px solid var(--line); background: var(--surface); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .sync-opt b { font-size: 13px; color: var(--muted); }
 .sync-opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); } .sync-opt[aria-pressed="true"] b { color: var(--accent); }
+.update-note { display: block; width: 100%; margin: 10px 0 0; padding: 12px; border: 0; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 14px; }
 .year-note { margin: 10px 14px 0; padding: 10px 12px; border-radius: 12px; background: var(--fail-soft); color: var(--ink); font-size: 14px; line-height: 1.5; word-break: keep-all; }

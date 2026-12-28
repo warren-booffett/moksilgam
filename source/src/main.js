@@ -251,7 +251,7 @@ function render() {
         </div>
         ${S.tab === "day" ? weekHTML() : ""}
       </div>
-      ${yearNoticeHTML()}
+      ${newWorker ? UPDATE_BTN : ""}${yearNoticeHTML()}
       <main id="main">${S.tab === "day" ? dayHTML() : S.tab === "routine" ? routineHTML() : S.tab === "share" ? shareHTML() : statsHTML()}</main>
     </div>
     <div class="savebar" ${dirtyCount() ? "" : "hidden"}><button id="saveBtn">엑셀에 저장 (${dirtyCount()})</button></div>
@@ -1018,8 +1018,9 @@ document.addEventListener("click", async e => {
   else if (b.dataset.wk) await shiftWeek(+b.dataset.wk);
   else if (b.id === "saveBtn") { b.disabled = true; await saveAll(); render(); }
   else if (b.id === "openSettings") openSettings();
+  else if (b.id === "doUpdate") applyUpdate(b);
 });
-addEventListener("beforeunload", e => { if (dirtyCount()) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", e => { if (dirtyCount() && !updating) { e.preventDefault(); e.returnValue = ""; } });
 
 // 뒤에서 OneDrive 최신 파일 확인: 켤 때, 앱을 다시 화면에 띄울 때(다른 앱 갔다 오기, 폰 잠금 해제).
 // 저장 안 한 기록은 날짜별로 그대로 위에 얹혀 보이므로 최신 파일을 받아도 사라지지 않음.
@@ -1064,13 +1065,44 @@ async function syncNow({ force = false } = {}) {
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
 addEventListener("focus", () => syncNow());
 
+/* ---------- 앱 새 버전: 뒤에서 받아 두고, 준비되면 업데이트 버튼을 띄움 ---------- */
+const UPDATE_BTN = `<button class="update-note" id="doUpdate">새 버전이 있어요 · <b>눌러서 업데이트</b></button>`;
+let newWorker = null, updating = false, lastCheck = 0;
+async function watchUpdates() {
+  if (!("serviceWorker" in navigator) || location.protocol !== "https:") return;
+  try {
+    const reg = await navigator.serviceWorker.register("sw.js");
+    lastCheck = Date.now();
+    const ready = () => {
+      if (!reg.waiting || !navigator.serviceWorker.controller) return; // 처음 설치할 때는 띄우지 않음
+      newWorker = reg.waiting;
+      if (!$("#doUpdate")) $("#main")?.insertAdjacentHTML("beforebegin", UPDATE_BTN); // 적던 칸을 건드리지 않게 버튼만 끼워 넣음
+    };
+    const follow = w => w?.addEventListener("statechange", ready);
+    follow(reg.installing); reg.addEventListener("updatefound", () => follow(reg.installing)); ready();
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (updating) location.reload(); });
+    // 앱을 닫지 않고 다시 화면에 띄울 때도 확인 (10분에 한 번)
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastCheck < 600000) return;
+      lastCheck = Date.now(); reg.update().catch(() => {});
+    });
+  } catch {}
+}
+function applyUpdate(btn) {
+  if (S.status.kind === "busy") return toast("저장이 끝난 뒤 눌러 주세요");
+  persistDrafts(); // 저장 안 한 기록은 기기에 남아 있다가 업데이트 뒤 그대로 보임
+  updating = true; btn.disabled = true; btn.textContent = "업데이트하는 중…";
+  newWorker.postMessage("update");
+  setTimeout(() => location.reload(), 5000);
+}
+
 /* ---------- 시작 ---------- */
 (async function boot() {
   S.drafts = store.get("drafts", {}) || {};
   const returning = /[#&?](code|error)=/.test(location.hash + location.search); // Microsoft에서 막 돌아온 경우
   S.booting = oneDriveConfigured() && (store.get("connected", false) || returning);
   render();
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  watchUpdates();
   if (!oneDriveConfigured()) return;
   const path = store.get("path", DEFAULT_PATH);
 

@@ -40,6 +40,7 @@ node build.mjs --dev <파일.xlsx>   # 로컬 테스트 (http://localhost:5173, 
 node test/roundtrip.mjs <원본.xlsx> <결과.xlsx> <비교.json>   # 엔진 읽기/쓰기 테스트
 node test/year-switch.mjs                                     # 달력(2024~2035)·연도 전환 테스트 (합성 엑셀, 브라우저 필요)
 node test/naver-calendar.mjs                                  # 네이버 캘린더 연동 테스트 (가짜 네이버 서버, 브라우저 필요)
+node test/app-update.mjs                                      # 업데이트 버튼 테스트 (브라우저 필요)
 node test/calendar.mjs <파일.xlsx> <연도>                     # 실제 파일 달력 검수
 ```
 
@@ -47,7 +48,8 @@ node test/calendar.mjs <파일.xlsx> <연도>                     # 실제 파�
 Pages 설정: Settings → Pages → Source `Deploy from a branch` → Branch `claude/trusting-planck-5r8ln3` / `(root)`.
 빌드한 결과를 이 브랜치에 푸시하면 자동으로 다시 배포됩니다.
 
-**수정 후 재배포할 때는 `source/public/sw.js`의 `CACHE` 버전(`mok-shell-v9` → `v10`)을 올려야** 설치된 앱이 새 버전을 받아옵니다.
+**수정 후 재배포할 때는 `source/public/sw.js`의 `CACHE` 버전(`mok-shell-v9` → `v10`)을 올려야** 설치된 앱이 새 버전을 알아챕니다.
+새 버전을 받으면 앱 위쪽에 "새 버전이 있어요 · 눌러서 업데이트" 버튼이 뜨고, 누르면 바로 바뀝니다. 저장 안 한 기록은 그대로 남습니다.
 
 ## 휴대폰에 설치
 - **아이폰**: Safari로 접속 → 공유 버튼 → "홈 화면에 추가"
