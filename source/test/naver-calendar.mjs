@@ -7,6 +7,7 @@ import JSZip from "jszip";
 import { openWorkbook, readMonth, writeDay, saveWorkbook } from "../src/workbook.js";
 import { makeXlsx, appServer } from "./helpers.mjs";
 import worker from "../../relay/worker.js";
+import { DEFAULT_PATH } from "../src/config.js";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const shots = process.argv[2], ok = m => console.log("✓", m);
 
@@ -60,7 +61,7 @@ reject = true; r = await call(RANGE); reject = false; assert.equal(r.status, 502
 ok("접속 키가 틀리면 네이버에 가지 않음, 목실감 주소만 허용, 로그인 거절 안내");
 
 /* 2) 앱: 합성 엑셀은 감사일기 칸이 하루 2개 */
-const FILE = "부동산/2026 목실감.xlsx", files = { [FILE]: await makeXlsx(2026, "반성할점") };
+const FILE = DEFAULT_PATH, files = { [FILE]: await makeXlsx(2026, "반성할점") };
 let puts = 0;
 const hooks = { onPut: () => { puts++; }, route: async (q, res, u) => {
   if (u.pathname !== "/gratitude") return false;

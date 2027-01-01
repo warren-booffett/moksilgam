@@ -7,4 +7,4 @@ export const AUTHORITY = "https://login.microsoftonline.com/consumers";
 export const SCOPES = ["Files.ReadWrite"];
 
 // OneDrive 안에서의 기본 파일 경로 (앱 설정에서 바꿀 수 있어요)
-export const DEFAULT_PATH = "부동산/2026 목실감.xlsx";
+export const DEFAULT_PATH = "부동산/목실감/2027_목실감.xlsx";

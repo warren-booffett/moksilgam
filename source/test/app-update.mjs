@@ -5,11 +5,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { makeXlsx, appServer } from "./helpers.mjs";
+import { DEFAULT_PATH } from "../src/config.js";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const ok = m => console.log("✓", m), year = new Date().getFullYear();
 const sw = fs.readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
 let v = 1;
-const server = await appServer({ "부동산/2026 목실감.xlsx": await makeXlsx(year, "반성할점") }, {
+const server = await appServer({ [DEFAULT_PATH]: await makeXlsx(year, "반성할점") }, {
   // 테스트 서버는 http라서 https 조건만 풀고, 버전을 화면 제목으로 구분
   appJs: js => js.replace('location.protocol !== "https:"', "false") + `\ndocument.documentElement.dataset.v = "${v}";`,
   route: (q, r, u) => u.pathname === "/sw.js" && (r.writeHead(200, { "content-type": "text/javascript" }).end(sw.replace(/mok-shell-v\d+/, "mok-shell-t" + v)), true),

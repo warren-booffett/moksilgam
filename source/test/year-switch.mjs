@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import JSZip from "jszip";
 import { openWorkbook, readMonth, checkCalendar, fileYear } from "../src/workbook.js";
 import { makeXlsx, appServer } from "./helpers.mjs";
+import { DEFAULT_PATH } from "../src/config.js";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const shots = process.argv[2];
 
@@ -23,7 +24,8 @@ assert.deepEqual(short, ["2027-01-31 칸 없음", "2027-05-30 칸 없음", "2027
 ok("6주 줄이 빠진 파일을 잡아냄: " + short.join(", "));
 
 /* 2) 화면: 가짜 OneDrive로 2026 → 2027 전환 */
-const files = { "부동산/2026 목실감.xlsx": await makeXlsx(2026, "반성할점"), "부동산/2027 목실감.xlsx": await makeXlsx(2027, "Self칭찬") };
+const P = { 2026: "부동산/2026 목실감.xlsx", 2027: DEFAULT_PATH };
+const files = { [P[2026]]: await makeXlsx(2026, "반성할점"), [P[2027]]: await makeXlsx(2027, "Self칭찬") };
 const hooks = {}, server = await appServer(files, hooks);
 const browser = await chromium.launch();
 const errors = [];
@@ -34,10 +36,11 @@ try {
   page.on("pageerror", e => errors.push(e.message)); page.on("dialog", d => d.accept());
   await page.clock.setFixedTime(new Date("2026-12-31T22:00:00+09:00"));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.evaluate(p => localStorage.setItem("mok.path", JSON.stringify(p)), P[2026]); await page.reload(); // 지난해 파일을 쓰던 상태
   const title = () => page.locator(".daytitle h2").textContent();
   const shot = async n => { if (shots) await page.screenshot({ path: path.join(shots, n + ".png") }); };
   const setPath = async p => { await page.click("#openSettings"); await page.fill("#pathIn", p); await page.click("#pathSave"); await page.waitForFunction(l => document.querySelector("#sync")?.textContent.includes(l) || /저장 안 한/.test(document.querySelector("#sync")?.textContent), p.split("/")[1]); await page.waitForTimeout(200); };
-  const read = async (y, iso) => (await readMonth(await openWorkbook(JSZip, files[`부동산/${y} 목실감.xlsx`]), +iso.slice(5, 7))).find(d => d.date === iso);
+  const read = async (y, iso) => (await readMonth(await openWorkbook(JSZip, files[P[y]]), +iso.slice(5, 7))).find(d => d.date === iso);
   const save = async () => { await page.click("#saveBtn"); await page.waitForFunction(() => /저장됨/.test(document.querySelector("#sync").textContent) || document.querySelector(".sync.err") || /저장 안 한/.test(document.querySelector("#sync").textContent)); await page.waitForTimeout(200); };
 
   await page.waitForSelector(".daytitle");
@@ -50,7 +53,7 @@ try {
   assert.match(await page.locator(".year-note").first().textContent(), /2026년/); await shot("1-new-year-old-file");
   ok("새해에 2026 파일이면 안내가 뜸");
 
-  await setPath("부동산/2027 목실감.xlsx");
+  await setPath(P[2027]);
   assert.equal(await title(), "1월 1일 (금)");
   assert.match(await page.locator(".year-note").textContent(), /1일\(2026\.12\.31\)/);
   assert.equal(await page.locator(".savebar").isHidden(), true);
@@ -91,9 +94,16 @@ try {
   assert.equal(n, 365);
   ok("올리기 달력·주간 날짜 줄 모두 2027년 365일 일치");
 
-  await setPath("부동산/2026 목실감.xlsx");
+  await setPath(P[2026]);
   assert.equal(await page.locator(".savebar").isVisible(), true); await save();
   assert.equal((await read(2026, "2026-12-31")).gratitude[0], "2026 마지막 감사");
   ok("2026 파일로 돌아가면 보관한 기록이 저장됨");
+
+  // 경로를 바꾼 적 없는 기기: 보관된 2026 파일과 저장 안 한 기록이 있어도 새 기본 파일이 열리는지
+  await page.fill('[data-g="1"]', "2026 남은 감사"); await page.evaluate(() => localStorage.removeItem("mok.path"));
+  await page.reload(); await page.waitForSelector(".daytitle");
+  assert.equal(await title(), "1월 1일 (금)"); assert.equal(await page.inputValue('[data-g="0"]'), "2027 첫 감사");
+  assert.match(await page.locator(".year-note").textContent(), /1일\(2026\.12\.31\)/);
+  ok("경로를 바꾼 적 없으면 업데이트 뒤 기본 2027 파일로 열리고 2026 기록은 보관됨");
   assert.deepEqual(errors, []); ok("화면 오류 없음");
 } finally { await browser.close(); server.close(); }
