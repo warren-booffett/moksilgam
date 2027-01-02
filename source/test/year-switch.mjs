@@ -94,6 +94,21 @@ try {
   assert.equal(n, 365);
   ok("올리기 달력·주간 날짜 줄 모두 2027년 365일 일치");
 
+  // 해의 첫 주·마지막 주: 같은 요일이 다른 해여도 그 주로 넘어가야 함 (1/3(일) → 1/1(금), 12/25(토) → 12/31(금))
+  const wk = async (dir, want) => { await page.click(`[data-wk="${dir}"]`); await page.waitForTimeout(100); assert.equal(await title(), want); };
+  const swipe = async (dx, want) => { const b = await page.locator(".week").boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(500); assert.equal(await title(), want); };
+  await page.click('[data-date="2027-12-26"]'); await wk(-7, "12월 19일 (일)");
+  await page.click('[data-date="2027-12-25"]'); await wk(7, "12월 31일 (금)"); await wk(7, "12월 31일 (금)");
+  assert.match(await page.locator(".toast").last().textContent(), /2028년/);
+  await page.clock.setFixedTime(new Date("2027-01-03T00:22:00+09:00")); await page.evaluate(() => scrollTo(0, 0));
+  await page.reload(); await page.waitForSelector(".daytitle"); assert.equal(await title(), "1월 3일 (일)");
+  await wk(-7, "1월 1일 (금)"); await shot("4-first-week"); await wk(-7, "1월 1일 (금)");
+  assert.match(await page.locator(".toast").last().textContent(), /2026년/);
+  await wk(7, "1월 8일 (금)"); await page.click('[data-date="2027-01-04"]');
+  await swipe(150, "1월 1일 (금)"); await swipe(150, "1월 1일 (금)"); await swipe(-150, "1월 8일 (금)");
+  ok("해의 첫 주·마지막 주로도 넘어감 (버튼·밀기), 다른 해는 안내");
+  await page.clock.setFixedTime(new Date("2027-01-01T08:00:00+09:00"));
+
   await setPath(P[2026]);
   assert.equal(await page.locator(".savebar").isVisible(), true); await save();
   assert.equal((await read(2026, "2026-12-31")).gratitude[0], "2026 마지막 감사");

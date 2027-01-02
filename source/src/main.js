@@ -998,16 +998,24 @@ async function openSettings() {
 }
 
 /* ---------- 전역 이벤트 ---------- */
-// 한 주(±7일) 이동. 같은 요일 유지, 해가 바뀌는 쪽으로는 못 감. 옮겼으면 true
-async function shiftWeek(n) {
+// 한 주(±7일) 이동할 날짜. 같은 요일을 유지하되, 그날이 다른 해면 그 주에 있는 올해 첫날·마지막날로 (1/3(일) → 1/1(금)).
+// 그 주에 올해 날짜가 하나도 없으면 null
+function weekTarget(n) {
   const to = addDays(S.date, n);
-  if (!inYear(to)) return false;
+  if (inYear(to)) return to;
+  const edge = n < 0 ? `${S.year}-01-01` : `${S.year}-12-31`, weekOf = iso => addDays(iso, -parse(iso).getDay());
+  return weekOf(edge) === weekOf(S.date) ? null : edge;
+}
+// 옮겼으면 true
+async function shiftWeek(n) {
+  const to = weekTarget(n);
+  if (!to) { toast(`${S.year + Math.sign(n)}년 기록은 그 해 엑셀 파일에 있어요. 설정(⚙)에서 파일을 바꿔 주세요`); return false; }
   await ensureWeek(to); S.date = to; render();
   return true;
 }
 // 날짜 줄을 마우스로 끌거나 손가락으로 밀어서 지난주/다음주로
 bindWeekSwipe({
-  canShift: dir => S.tab === "day" && inYear(addDays(S.date, dir * 7)),
+  canShift: dir => S.tab === "day" && !!weekTarget(dir * 7),
   shift: dir => shiftWeek(dir * 7),
 });
 document.addEventListener("click", async e => {
